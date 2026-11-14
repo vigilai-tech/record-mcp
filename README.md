@@ -4,6 +4,7 @@
 ![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
 ![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-purple.svg)
 ![RECORD v0.1.0](https://img.shields.io/badge/RECORD-v0.1.0-green.svg)
+[![M8ven Score](https://m8ven.ai/badge/mcp/vigilai-tech-record-mcp-h46au1?v=f38ad10ae000c09848889cdba3b64ef6)](https://m8ven.ai/mcp/vigilai-tech-record-mcp-h46au1?s=readme)
 
 **A catalog of regulatory and policy violations for [RECORD](https://github.com/vigilai-tech/record-spec) audit traces, served as an MCP server.**
 
