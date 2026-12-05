@@ -62,3 +62,30 @@ def test_readme_rule_table_is_current():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.render(mod.README.read_text()) == mod.README.read_text()
+
+
+def test_check_by_jurisdiction_and_agent_type(capsys, tmp_path):
+    mapping = tmp_path / "map.json"
+    mapping.write_text(json.dumps({"REC-TS-003": ["RTS6-P3-PRICE-IMPACT"]}))
+    code, out = run(capsys, "check", str(EXAMPLES / "trade_surveillance_l1.json"),
+                    "--jurisdiction", "us", "--control-map", str(mapping), "--format", "json")
+    report = json.loads(out)
+    assert code == 0 and report["agent_type"] == "trade_surveillance"
+    controls = {v["rule_id"] for v in report["violations"] if v["category"] == "required_control"}
+    assert controls == {"REC-TS-002", "REC-TS-004"}
+
+
+def test_rules_by_jurisdiction(capsys):
+    main(["rules", "--jurisdiction", "eu", "--no-generated"])
+    out = capsys.readouterr().out
+    assert "REC-OE-004" in out  # cites the EU Short Selling Regulation
+    main(["rules", "--jurisdiction", "us", "--no-generated"])
+    assert "REC-INT-001" not in capsys.readouterr().out  # cites only the EU AI Act
+
+
+def test_serve_refuses_public_bind_without_keys(capsys, monkeypatch):
+    monkeypatch.delenv("RECORD_MCP_API_KEYS", raising=False)
+    monkeypatch.delenv("RECORD_MCP_API_KEYS_FILE", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        main(["serve", "--transport", "streamable-http", "--host", "0.0.0.0"])
+    assert exc.value.code == 2 and "without API keys" in capsys.readouterr().err

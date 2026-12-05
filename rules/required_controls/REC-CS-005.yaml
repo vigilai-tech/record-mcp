@@ -1,0 +1,48 @@
+id: REC-CS-005
+title: 'Comms surveillance: channel capture / record retention not verified'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: use of an approved, captured channel and retention of the communication
+  match:
+  - channel
+  - retention
+  - record[-_ ]?keep
+  - archiv
+  - approved[-_ ]?(platform|device|app)
+  - \bbyod\b
+  - capture
+  - ephemeral
+applies_to:
+  agent_types:
+  - comms_surveillance
+citations:
+- framework: sec
+  ref: 17 CFR 240.17a-4(b)(4)
+- framework: finra
+  ref: Rule 3110(b)(4)
+- framework: finra
+  ref: Rule 4511
+- framework: cftc
+  ref: 17 CFR 1.35(a)
+- framework: mifid2
+  ref: Directive 2014/65/EU Art. 16(7)
+- framework: mifid2
+  ref: Delegated Regulation (EU) 2017/565 Art. 76
+- framework: doj_eccp
+  ref: Use of personal devices, communications platforms and messaging applications
+description: >-
+  The agent did not record whether the communication took place on an approved channel that the firm
+  captures and retains, or whether it shows business moving to unmonitored or off-channel apps (for
+  example "message me on WhatsApp"). Off-channel recordkeeping failures have drawn large SEC and CFTC
+  penalties, and DOJ evaluates how firms govern messaging apps.
+remediation: >-
+  Have the agent evaluate this control on every flagged communication and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

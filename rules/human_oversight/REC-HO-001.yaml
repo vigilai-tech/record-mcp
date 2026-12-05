@@ -15,6 +15,10 @@ citations:
     ref: Rule 3110
   - framework: bsa_fincen
     ref: 31 CFR 1010.320
+  - framework: cftc
+    ref: 17 CFR 166.3
+  - framework: doj_eccp
+    ref: "Risk Assessment: management of emerging risks (AI)"
 description: >
   The trace declares `operating_domain: supervised`, but it has no `human_disposition` and the
   decision was not escalated. A supervised agent's output must either be reviewed by a human or

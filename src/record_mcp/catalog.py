@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
@@ -14,7 +15,7 @@ from record_py.gap_analyzer import KNOWN_REGULATIONS
 
 from record_mcp.checks import CHAIN_CHECKS, TRACE_CHECKS
 from record_mcp.checks.builtin import gap_analyzer
-from record_mcp.models import Citation, Framework, GapAnalysis, Rule
+from record_mcp.models import AgentType, Citation, Framework, GapAnalysis, Rule
 
 RULES_DIR_ENV = "RECORD_MCP_RULES_DIR"
 EXTRA_RULES_ENV = "RECORD_MCP_EXTRA_RULES"
@@ -30,6 +31,7 @@ class Catalog:
     rules: dict[str, Rule]
     frameworks: dict[str, Framework]
     gap_analyses: list[GapAnalysis]
+    agent_types: dict[str, AgentType] = field(default_factory=dict)
     # Raw YAML for catalog rules, keyed by rule id (served as MCP resources).
     sources: dict[str, str] = field(default_factory=dict)
 
@@ -44,6 +46,14 @@ class Catalog:
         if rule_id in self.sources:
             return self.sources[rule_id]
         return yaml.safe_dump(rule.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
+
+    def frameworks_in(self, jurisdictions: list[str]) -> set[str]:
+        wanted = {j.lower() for j in jurisdictions}
+        return {f.id for f in self.frameworks.values() if f.jurisdiction in wanted}
+
+    @property
+    def jurisdictions(self) -> list[str]:
+        return sorted({f.jurisdiction for f in self.frameworks.values()})
 
 
 def default_rules_dir() -> Path:
@@ -64,7 +74,7 @@ def extra_rules_dirs() -> list[Path]:
 def load_catalog(rules_dir: Path | None = None, extra_dirs: list[Path] | None = None) -> Catalog:
     rules_dir = rules_dir or default_rules_dir()
     extra_dirs = extra_rules_dirs() if extra_dirs is None else extra_dirs
-    frameworks, gap_analyses = _load_frameworks(rules_dir / FRAMEWORKS_FILE)
+    frameworks, gap_analyses, agent_types = _load_frameworks(rules_dir / FRAMEWORKS_FILE)
 
     rules: dict[str, Rule] = {}
     sources: dict[str, str] = {}
@@ -85,8 +95,9 @@ def load_catalog(rules_dir: Path | None = None, extra_dirs: list[Path] | None = 
         rules[rule.id] = rule
 
     _inject_known_prefixes(rules, frameworks)
-    _validate(rules, frameworks)
-    return Catalog(rules=rules, frameworks=frameworks, gap_analyses=gap_analyses, sources=sources)
+    _validate(rules, frameworks, agent_types)
+    return Catalog(rules=rules, frameworks=frameworks, gap_analyses=gap_analyses,
+                   agent_types=agent_types, sources=sources)
 
 
 @lru_cache(maxsize=1)
@@ -94,16 +105,19 @@ def default_catalog() -> Catalog:
     return load_catalog()
 
 
-def _load_frameworks(path: Path) -> tuple[dict[str, Framework], list[GapAnalysis]]:
+def _load_frameworks(
+    path: Path,
+) -> tuple[dict[str, Framework], list[GapAnalysis], dict[str, AgentType]]:
     if not path.exists():
         raise CatalogError(f"{path} not found")
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     try:
         frameworks = {f["id"]: Framework.model_validate(f) for f in data.get("frameworks", [])}
         gaps = [GapAnalysis.model_validate(g) for g in data.get("gap_analyses", [])]
+        agent_types = {a["id"]: AgentType.model_validate(a) for a in data.get("agent_types", [])}
     except (ValidationError, KeyError, TypeError) as exc:
         raise CatalogError(f"{path}: {exc}") from exc
-    return frameworks, gaps
+    return frameworks, gaps, agent_types
 
 
 def _parse_rule(path: Path, raw: str) -> Rule:
@@ -165,8 +179,23 @@ def _inject_known_prefixes(rules: dict[str, Rule], frameworks: dict[str, Framewo
             rule.params.setdefault("known_prefixes", prefixes)
 
 
-def _validate(rules: dict[str, Rule], frameworks: dict[str, Framework]) -> None:
+def _validate(
+    rules: dict[str, Rule], frameworks: dict[str, Framework], agent_types: dict[str, AgentType]
+) -> None:
     for rule in rules.values():
+        for t in rule.applies_to.agent_types:
+            if t not in agent_types:
+                raise CatalogError(f"{rule.id}: agent type {t!r} is not in {FRAMEWORKS_FILE}")
+        if rule.check == "required_control_evaluated":
+            match = rule.params.get("match")
+            if not isinstance(match, list) or not match:
+                raise CatalogError(f"{rule.id}: params.match must be a non-empty list of regexes")
+            for regex in match:
+                try:
+                    re.compile(str(regex))
+                except re.error as exc:
+                    msg = f"{rule.id}: bad regex {regex!r} in params.match: {exc}"
+                    raise CatalogError(msg) from exc
         registry = TRACE_CHECKS if rule.scope == "trace" else CHAIN_CHECKS
         if rule.check not in registry:
             raise CatalogError(f"{rule.id}: no {rule.scope} check named {rule.check!r}")

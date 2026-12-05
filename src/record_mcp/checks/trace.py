@@ -6,6 +6,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
+from functools import lru_cache
 from typing import Any
 
 from record_mcp.checks._util import (
@@ -354,3 +355,51 @@ def record_id_not_uuid4(doc: dict[str, Any], rule: Rule) -> Iterator[Finding]:
             message=f"record_id {rid!r} is not a canonical UUIDv4.",
             path="/record_id",
         )
+
+
+# ── required controls ─────────────────────────────────────────────────────────
+
+
+@lru_cache(maxsize=512)
+def _pattern(regex: str) -> re.Pattern[str]:
+    return re.compile(regex, re.IGNORECASE)
+
+
+@trace_check("required_control_evaluated")
+def required_control_evaluated(doc: dict[str, Any], rule: Rule) -> Iterator[Finding]:
+    """The agent recorded a policy_evaluation entry for a control its agent type must apply.
+
+    An entry counts when its rule_id or rule_name matches one of ``params.match`` (regexes,
+    case-insensitive) or its rule_id is in ``params.mapped_rule_ids`` (the caller's own rule ids,
+    passed as control_mappings). Any verdict counts, including not_applicable: the point is that
+    the control was considered and the consideration was recorded.
+
+    ``params.only_when_red_flags``: only require the control when some evaluation failed.
+    ``params.skip_when_escalated``: not required when the decision went to a human (escalated
+    or human_disposition recorded), because the human owns the follow-up decision.
+    """
+    evaluations = items(doc, "policy_evaluation")
+    patterns = [_pattern(p) for p in rule.params.get("match", [])]
+    mapped = set(rule.params.get("mapped_rule_ids", []))
+    for _, ev in evaluations:
+        rid, name = text(ev.get("rule_id")), text(ev.get("rule_name"))
+        if rid in mapped or any(p.search(f"{rid} {name}") for p in patterns):
+            return
+    if rule.params.get("only_when_red_flags") and not any(
+        ev.get("verdict") == "fail" for _, ev in evaluations
+    ):
+        return
+    if rule.params.get("skip_when_escalated") and (escalated(doc) or has_human_disposition(doc)):
+        return
+    control = rule.params.get("control", rule.title)
+    yield Finding(
+        message=f"No policy_evaluation entry shows that the agent evaluated the required "
+        f"control: {control}. If it does not apply to this alert or order, record it with "
+        "verdict `not_applicable` and a note saying why.",
+        path="/policy_evaluation",
+        evidence={
+            "control": control,
+            "evaluated_rule_ids": [text(ev.get("rule_id")) for _, ev in evaluations],
+            "final_action.type": action_type(doc),
+        },
+    )

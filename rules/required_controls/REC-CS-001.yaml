@@ -1,0 +1,38 @@
+id: REC-CS-001
+title: 'Comms surveillance: MNPI / unlawful disclosure not evaluated'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: disclosure of material non-public / inside information (tipping)
+  match:
+  - \bmnpi\b
+  - non[-_ ]?public
+  - inside[-_ ]?info
+  - insider
+  - tipping
+  - unlawful[-_ ]?disclos
+  - confidential
+applies_to:
+  agent_types:
+  - comms_surveillance
+citations:
+- framework: eu_mar
+  ref: Art. 10 and Art. 14(c)
+- framework: sec
+  ref: Rule 10b-5, 17 CFR 240.10b-5
+- framework: sec
+  ref: Exchange Act §15(g), 15 U.S.C. 78o(g)
+description: >-
+  A communications-surveillance agent dispositioned a flagged communication without recording whether
+  it assessed disclosure of inside information. Unlawful disclosure (MAR Art. 10, Art. 14(c)) and
+  tipping (Rule 10b-5) are the core risks that e-comms surveillance exists to catch.
+remediation: >-
+  Have the agent evaluate this control on every flagged communication and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

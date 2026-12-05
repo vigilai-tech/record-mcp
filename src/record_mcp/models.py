@@ -10,6 +10,7 @@ Severity = Literal["critical", "high", "medium", "low", "info"]
 Scope = Literal["trace", "chain"]
 Status = Literal["pass", "warn", "fail"]
 OperatingDomain = Literal["autonomous", "supervised", "human_only"]
+Jurisdiction = Literal["us", "eu", "uk", "intl"]
 
 SEVERITY_RANK: dict[str, int] = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
@@ -39,6 +40,11 @@ class AppliesTo(BaseModel):
         default_factory=list,
         description="Only evaluate traces whose authority_basis has an entry with one of these "
         "prefixes (empty = all).",
+    )
+    agent_types: list[str] = Field(
+        default_factory=list,
+        description="Only evaluate traces produced by these agent types (see agent_types in "
+        "frameworks.yaml). Empty = all; non-empty rules are skipped when the type is unknown.",
     )
 
 
@@ -81,7 +87,26 @@ class Framework(BaseModel):
     name: str
     citation: str
     url: str | None = None
+    jurisdiction: Jurisdiction = Field(
+        description="'us', 'eu', 'uk', or 'intl' (standards with no single jurisdiction)."
+    )
+    authorities: list[str] = Field(
+        default_factory=list, description="Issuing or enforcing authorities, e.g. ['SEC', 'DOJ']."
+    )
     authority_prefixes: list[str] = Field(default_factory=list)
+
+
+class AgentType(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(description="e.g. 'trade_surveillance'.")
+    name: str
+    description: str = ""
+    agent_id_patterns: list[str] = Field(
+        default_factory=list,
+        description="fnmatch patterns matched against the lower-cased agent_id to infer the type "
+        "when the caller does not pass agent_type.",
+    )
 
 
 class GapAnalysis(BaseModel):
@@ -142,6 +167,16 @@ class TraceReport(BaseModel):
     gap_regulations: list[str] = Field(
         default_factory=list, description="record-py GapAnalyzer regulations evaluated."
     )
+    agent_type: str | None = Field(
+        default=None,
+        description="Agent type whose required-control rules were evaluated (None = no "
+        "required-control rules ran).",
+    )
+    agent_type_source: Literal["argument", "agent_id"] | None = None
+    frameworks_evaluated: list[str] | None = Field(
+        default=None,
+        description="Frameworks the caller restricted the check to (None = all frameworks).",
+    )
     counts: SeverityCounts
     violations: list[Violation]
     errors: list[str] = Field(
@@ -173,3 +208,4 @@ class RuleList(BaseModel):
 class FrameworkList(BaseModel):
     frameworks: list[Framework]
     gap_analyses: list[GapAnalysis]
+    agent_types: list[AgentType] = Field(default_factory=list)

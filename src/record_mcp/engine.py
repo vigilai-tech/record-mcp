@@ -46,20 +46,28 @@ class Engine:
         *,
         index: int = 0,
         frameworks: list[str] | None = None,
+        jurisdictions: list[str] | None = None,
+        agent_type: str | None = None,
+        control_mappings: dict[str, list[str]] | None = None,
         min_severity: Severity = "info",
         include_gaps: bool = True,
     ) -> TraceReport:
-        fw = self._frameworks(frameworks)
-        gap_regs = self._gap_regulations(doc, fw) if include_gaps else set()
+        fw = self._frameworks(frameworks, jurisdictions)
+        mappings = self._control_mappings(control_mappings)
+        a_type, a_source = self._agent_type(doc, agent_type)
+        gap_regs = self._gap_regulations(doc, fw, set(frameworks or [])) if include_gaps else set()
         violations: list[Violation] = []
         errors: list[str] = []
         for rule in self._selected("trace", fw):
             if rule.check == "regulation_field_gap" and rule.params["regulation"] not in gap_regs:
                 continue
-            if not self._applies(rule, [doc]):
+            if not self._applies(rule, [doc], {a_type} - {None}):
                 continue
+            if rule.id in mappings:
+                rule = rule.model_copy(update={
+                    "params": {**rule.params, "mapped_rule_ids": mappings[rule.id]}})
             findings = self._run(rule, TRACE_CHECKS[rule.check], doc, errors)
-            violations += [self._violation(rule, f, [record_id(doc)]) for f in findings]
+            violations += [self._violation(rule, f, [record_id(doc)], fw) for f in findings]
 
         violations = _filter_sort(violations, min_severity)
         rid = doc.get("record_id")
@@ -69,6 +77,9 @@ class Engine:
             status=status_for(violations),
             schema_valid=validator().validate(doc)["valid"],
             gap_regulations=sorted(gap_regs),
+            agent_type=a_type,
+            agent_type_source=a_source,
+            frameworks_evaluated=sorted(fw) if fw is not None else None,
             counts=SeverityCounts.of(violations),
             violations=violations,
             errors=errors,
@@ -80,13 +91,17 @@ class Engine:
         *,
         group_by: GroupBy = "auto",
         frameworks: list[str] | None = None,
+        jurisdictions: list[str] | None = None,
+        agent_type: str | None = None,
+        control_mappings: dict[str, list[str]] | None = None,
         min_severity: Severity = "info",
         include_gaps: bool = True,
     ) -> ChainReport:
-        fw = self._frameworks(frameworks)
+        fw = self._frameworks(frameworks, jurisdictions)
         traces = [
-            self.check_trace(d, index=i, frameworks=frameworks, min_severity=min_severity,
-                             include_gaps=include_gaps)
+            self.check_trace(d, index=i, frameworks=frameworks, jurisdictions=jurisdictions,
+                             agent_type=agent_type, control_mappings=control_mappings,
+                             min_severity=min_severity, include_gaps=include_gaps)
             for i, d in enumerate(docs)
         ]
         groups = _group(docs, group_by)
@@ -100,11 +115,12 @@ class Engine:
                 else [(key, members) for key, _, members in groups if len(members) > 1]
             )
             for key, members in targets:
-                if not self._applies(rule, members):
+                types = {self._agent_type(t, agent_type)[0] for t in members} - {None}
+                if not self._applies(rule, members, types):
                     continue
                 findings = self._run(rule, spec.fn, members, errors)
                 chain_violations += [
-                    self._violation(rule, f, [record_id(t) for t in members], chain_key=key)
+                    self._violation(rule, f, [record_id(t) for t in members], fw, chain_key=key)
                     for f in findings
                 ]
 
@@ -125,16 +141,51 @@ class Engine:
 
     # ── helpers ───────────────────────────────────────────────────────────────
 
-    def _frameworks(self, frameworks: list[str] | None) -> set[str] | None:
-        if not frameworks:
+    def _frameworks(
+        self, frameworks: list[str] | None, jurisdictions: list[str] | None = None
+    ) -> set[str] | None:
+        """Frameworks to evaluate: the union of those named and those in the jurisdictions."""
+        if not frameworks and not jurisdictions:
             return None
-        unknown = sorted(set(frameworks) - set(self.catalog.frameworks))
+        unknown = sorted(set(frameworks or []) - set(self.catalog.frameworks))
         if unknown:
             raise InputError(
                 f"Unknown framework(s): {', '.join(unknown)}. "
                 f"Known: {', '.join(sorted(self.catalog.frameworks))}"
             )
-        return set(frameworks)
+        bad = sorted({j.lower() for j in jurisdictions or []} - set(self.catalog.jurisdictions))
+        if bad:
+            raise InputError(
+                f"Unknown jurisdiction(s): {', '.join(bad)}. "
+                f"Known: {', '.join(self.catalog.jurisdictions)}"
+            )
+        return set(frameworks or []) | self.catalog.frameworks_in(jurisdictions or [])
+
+    def _agent_type(
+        self, doc: dict[str, Any], explicit: str | None
+    ) -> tuple[str | None, Literal["argument", "agent_id"] | None]:
+        if explicit:
+            if explicit not in self.catalog.agent_types:
+                raise InputError(
+                    f"Unknown agent_type {explicit!r}. "
+                    f"Known: {', '.join(sorted(self.catalog.agent_types))}"
+                )
+            return explicit, "argument"
+        agent_id = text(doc.get("agent_id")).lower()
+        if agent_id:
+            for t in self.catalog.agent_types.values():
+                if any(fnmatchcase(agent_id, p) for p in t.agent_id_patterns):
+                    return t.id, "agent_id"
+        return None, None
+
+    def _control_mappings(self, mappings: dict[str, list[str]] | None) -> dict[str, list[str]]:
+        if not mappings:
+            return {}
+        unknown = sorted(r for r in mappings if r not in self.catalog.rules)
+        if unknown:
+            raise InputError(f"control_mappings names unknown rule(s): {', '.join(unknown)}")
+        return {k: [x for x in v if isinstance(x, str)] for k, v in mappings.items()
+                if isinstance(v, list)}
 
     def _selected(self, scope: Scope, fw: set[str] | None) -> Iterable[Rule]:
         for rule in self.catalog.rules.values():
@@ -144,18 +195,26 @@ class Engine:
                     or any(c.framework in fw for c in rule.citations)):
                 yield rule
 
-    def _gap_regulations(self, doc: dict[str, Any], fw: set[str] | None) -> set[str]:
-        if fw is not None:
-            return {g.regulation for g in self.catalog.gap_analyses if g.framework in fw}
+    def _gap_regulations(
+        self, doc: dict[str, Any], fw: set[str] | None, named: set[str]
+    ) -> set[str]:
+        """Gap analyses for frameworks the caller named, plus those the trace's authority_basis
+        triggers (within the selected frameworks, when a filter is set). A jurisdiction filter
+        alone does not force e.g. the FinCEN analysis onto a MiFID trade-surveillance trace."""
         basis = [b for b in doc.get("authority_basis") or [] if isinstance(b, str)]
         return {
             g.regulation
             for g in self.catalog.gap_analyses
-            if any(fnmatchcase(b, pattern) for b in basis for pattern in g.triggers)
+            if g.framework in named
+            or ((fw is None or g.framework in fw)
+                and any(fnmatchcase(b, pattern) for b in basis for pattern in g.triggers))
         }
 
     @staticmethod
-    def _applies(rule: Rule, docs: list[dict[str, Any]]) -> bool:
+    def _applies(rule: Rule, docs: list[dict[str, Any]], agent_types: set[str]) -> bool:
+        wanted = rule.applies_to.agent_types
+        if wanted and not agent_types & set(wanted):
+            return False
         domains = rule.applies_to.operating_domains
         if domains and not any(d.get("operating_domain") in domains for d in docs):
             return False
@@ -181,8 +240,15 @@ class Engine:
 
     @staticmethod
     def _violation(
-        rule: Rule, finding: Finding, default_ids: list[str], chain_key: str | None = None
+        rule: Rule,
+        finding: Finding,
+        default_ids: list[str],
+        fw: set[str] | None,
+        chain_key: str | None = None,
     ) -> Violation:
+        # Under a framework / jurisdiction filter, cite only the selected frameworks (a rule
+        # selected because it cites FINRA should not lead with its EU AI Act citation).
+        citations = [c for c in rule.citations if fw is None or c.framework in fw]
         return Violation(
             rule_id=rule.id,
             title=rule.title,
@@ -194,7 +260,7 @@ class Engine:
             chain_key=chain_key,
             path=finding.path,
             evidence=finding.evidence,
-            citations=rule.citations,
+            citations=citations or rule.citations,
             remediation=rule.remediation,
         )
 

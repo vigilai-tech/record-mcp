@@ -1,0 +1,40 @@
+id: REC-CS-003
+title: 'Comms surveillance: related trading not cross-checked'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: cross-check of the communication against related orders, trades and positions
+  match:
+  - related[-_ ]?trad
+  - trad(e|es|ing)[-_ ]?(activity|correlat|cross|review|pattern)
+  - (options|order)[-_ ]?flow
+  - position
+  - personal[-_ ]?(account|dealing|trad)
+  - counterparty[-_ ]?trad
+  - \bp(n|&)l\b
+  - quiet[-_ ]?period
+applies_to:
+  agent_types:
+  - comms_surveillance
+citations:
+- framework: finra
+  ref: Rule 3110(d)
+- framework: eu_mar
+  ref: Art. 16(2)
+- framework: cftc
+  ref: 17 CFR 166.3
+description: >-
+  The agent did not record whether it linked the communication to trading by the sender, the recipient,
+  their accounts, or the firm. Communications and trade surveillance are expected to work together:
+  a suspicious chat followed by related trading is the pattern an investigation needs, and a chat
+  with no related trading is a legitimate reason to close.
+remediation: >-
+  Have the agent evaluate this control on every flagged communication and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

@@ -101,3 +101,45 @@ def test_file_name_must_match_id(tmp_path):
     (tmp_path / "WRONG.yaml").write_text(PACK_RULE)
     with pytest.raises(CatalogError, match="file name"):
         load_catalog(extra_dirs=[tmp_path])
+
+
+CONTROL_RULE = """\
+id: ACME-TS-001
+title: Spoofing not evaluated
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params: {match: ["spoof"]}
+applies_to: {agent_types: [trade_surveillance]}
+citations: [{framework: eu_mar, ref: "Art. 12"}]
+description: d
+remediation: r
+"""
+
+
+@pytest.mark.parametrize("mutate, message", [
+    (lambda s: s.replace("[trade_surveillance]", "[made_up]"), "agent type"),
+    (lambda s: s.replace('["spoof"]', '["spo(of"]'), "bad regex"),
+    (lambda s: s.replace('{match: ["spoof"]}', "{}"), "params.match"),
+])
+def test_bad_required_control_rejected(tmp_path, mutate, message):
+    (tmp_path / "ACME-TS-001.yaml").write_text(mutate(CONTROL_RULE))
+    with pytest.raises(CatalogError, match=message):
+        load_catalog(extra_dirs=[tmp_path])
+
+
+def test_frameworks_have_jurisdictions(catalog):
+    assert set(catalog.jurisdictions) == {"us", "eu", "intl"}
+    assert {"sec", "finra", "cftc", "doj_eccp", "bsa_fincen"} <= catalog.frameworks_in(["us"])
+    assert {"eu_ai_act", "mifid2", "eu_mar", "eu_ssr", "gdpr"} <= catalog.frameworks_in(["eu"])
+
+
+def test_required_controls_cite_us_and_eu(catalog):
+    # Each control should be enforceable under either jurisdiction filter.
+    us, eu = catalog.frameworks_in(["us"]), catalog.frameworks_in(["eu"])
+    for rule in catalog.rules.values():
+        if rule.category == "required_control":
+            frameworks = {c.framework for c in rule.citations}
+            assert frameworks & us and frameworks & eu, rule.id
+            assert rule.applies_to.agent_types, rule.id

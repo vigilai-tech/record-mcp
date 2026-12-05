@@ -1,0 +1,47 @@
+id: REC-TS-005
+title: 'Trade surveillance: alert with red flags closed without a reporting decision'
+scope: trace
+severity: high
+category: required_control
+check: required_control_evaluated
+params:
+  control: suspicious transaction / order report (STOR, SAR) decision
+  match:
+  - suspicious
+  - \bstors?\b
+  - \bstrs?\b
+  - \bsars?\b
+  - regulatory[-_ ]?referral
+  - report(ing)?[-_ ]?(decision|obligation|assessment)
+  only_when_red_flags: true
+  skip_when_escalated: true
+applies_to:
+  agent_types:
+  - trade_surveillance
+citations:
+- framework: eu_mar
+  ref: Art. 16(2)
+- framework: eu_mar
+  ref: Delegated Regulation (EU) 2016/957
+- framework: bsa_fincen
+  ref: 31 CFR 1023.320
+- framework: bsa_fincen
+  ref: 31 CFR 1026.320
+- framework: finra
+  ref: Rule 3110
+description: >-
+  At least one policy rule failed. The agent then closed the alert itself, without escalating to a
+  human, and without recording whether a suspicious transaction and order report (STOR) or SAR is
+  required. MAR Art. 16(2) requires a STOR without delay when there is reasonable suspicion. Broker-dealers
+  and FCMs have parallel SAR obligations. Closing a red-flag alert without documenting the reporting
+  decision is a recurring finding in examinations.
+remediation: >-
+  Have the agent evaluate this control on every alert that has failed policy rules and that the agent
+  closes itself and record the result as a `policy_evaluation` entry (rule_id, rule_name, verdict,
+  notes). Use verdict `not_applicable` with a note when the control does not apply. If your rule ids
+  do not match this rule's patterns, map them with the `control_mappings` argument.
+fields:
+- policy_evaluation
+- final_action.escalated
+- human_disposition
+since: 0.2.0

@@ -1,0 +1,45 @@
+id: REC-TS-001
+title: 'Trade surveillance: spoofing / layering not evaluated'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: spoofing / layering (orders placed with intent to cancel before execution)
+  match:
+  - spoof
+  - layer
+  - cancel
+  - order[-_ ]?to[-_ ]?trade
+  - \botr\b
+  - quote[-_ ]?stuff
+  - momentum[-_ ]?ignition
+applies_to:
+  agent_types:
+  - trade_surveillance
+citations:
+- framework: eu_mar
+  ref: Art. 12(1)(a) and Art. 12(2)(c)
+- framework: eu_mar
+  ref: Delegated Regulation (EU) 2016/522, Annex II
+- framework: mifid2
+  ref: RTS 6 (Delegated Regulation (EU) 2017/589) Art. 13
+- framework: cftc
+  ref: CEA §4c(a)(5)(C), 7 U.S.C. 6c(a)(5)(C)
+- framework: sec
+  ref: Exchange Act §9(a)(2), 15 U.S.C. 78i(a)(2)
+- framework: finra
+  ref: Rule 2020
+description: >-
+  A trade-surveillance agent dispositioned an alert without recording whether it assessed spoofing
+  or layering: bids or offers entered with intent to cancel before execution, or cancellation patterns
+  that create a false impression of supply or demand. Spoofing is the most heavily enforced order-book
+  abuse in both the US and the EU, and an examiner will expect it to be ruled in or out explicitly.
+remediation: >-
+  Have the agent evaluate this control on every alert and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

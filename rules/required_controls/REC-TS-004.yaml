@@ -1,0 +1,49 @@
+id: REC-TS-004
+title: 'Trade surveillance: insider dealing / front-running not evaluated'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: insider dealing, trading ahead and front-running (MNPI, restricted / watch list)
+  match:
+  - insider
+  - inside[-_ ]?info
+  - \bmnpi\b
+  - non[-_ ]?public
+  - front[-_ ]?run
+  - trading[-_ ]?ahead
+  - pre[-_ ]?announce
+  - restricted[-_ ]?list
+  - watch[-_ ]?list
+applies_to:
+  agent_types:
+  - trade_surveillance
+citations:
+- framework: eu_mar
+  ref: Art. 8 and Art. 14
+- framework: sec
+  ref: Rule 10b-5, 17 CFR 240.10b-5
+- framework: sec
+  ref: Exchange Act §15(g), 15 U.S.C. 78o(g)
+- framework: finra
+  ref: Rule 3110(d)
+- framework: finra
+  ref: Rule 5270
+- framework: finra
+  ref: Rule 5320
+- framework: cftc
+  ref: 17 CFR 180.1
+description: >-
+  The agent did not record whether it checked the trading against inside information, including watch
+  and restricted lists, pre-announcement windows, and client orders the firm was working (front-running
+  and trading ahead). FINRA Rule 3110(d) requires broker-dealers to review transactions for possible
+  insider trading. MAR Arts. 8 and 14 prohibit insider dealing.
+remediation: >-
+  Have the agent evaluate this control on every alert and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

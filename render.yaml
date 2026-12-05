@@ -1,0 +1,23 @@
+# Render Blueprint: deploys record-mcp as a free Docker web service.
+# Render dashboard → New → Blueprint → pick this repo. The MCP endpoint is
+# https://<service-name>.onrender.com/mcp
+services:
+  - type: web
+    name: record-mcp
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: RECORD_MCP_PORT
+        value: "10000"
+      # Open server (no API keys). To require keys later: delete this, add
+      # RECORD_MCP_API_KEYS as a secret env var, and redeploy.
+      - key: RECORD_MCP_NO_AUTH
+        value: "1"
+      # Render's proxy sets X-Forwarded-For; trust it so the rate limit is per client.
+      - key: RECORD_MCP_FORWARDED_ALLOW_IPS
+        value: "*"
+      - key: RECORD_MCP_RATE_LIMIT
+        value: "60"
+      - key: RECORD_MCP_MAX_TRACES
+        value: "200"

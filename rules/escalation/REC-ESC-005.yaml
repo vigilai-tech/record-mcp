@@ -24,6 +24,8 @@ citations:
     ref: Art. 26(2)
   - framework: bsa_fincen
     ref: 31 CFR 1010.320
+  - framework: doj_eccp
+    ref: "Risk Assessment: management of emerging risks (AI)"
 description: >
   An `autonomous` trace took an action that firm policy reserves for a human decision-maker, such
   as filing a SAR/STOR, closing an account, or freezing assets.

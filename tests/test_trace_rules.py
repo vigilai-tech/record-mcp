@@ -6,6 +6,7 @@ import pytest
 from conftest import example, rule_ids
 
 from record_mcp.checks import TRACE_CHECKS
+from record_mcp.inputs import InputError
 
 
 def _drop(*keys: str) -> Callable[[dict], None]:
@@ -47,6 +48,16 @@ TRACE_CASES: dict[str, Callable[[dict], None]] = {
     "REC-INT-003": _drop("outcome_linkage"),
     "REC-INT-004": lambda d: d.update(record_id="6ba7b810-9dad-11d1-80b4-00c04fd430c8"),
     "GAP.fincen_nprm_2026.data_at_decision": _drop("data_at_decision"),
+    # Required controls: the AML example's policy rules cover none of these controls, so
+    # relabelling the agent is enough to make each one fire.
+    **{rid: (lambda d: d.update(agent_id="trade-surveillance-agent"))
+       for rid in ("REC-TS-001", "REC-TS-002", "REC-TS-003", "REC-TS-004")},
+    "REC-TS-005": lambda d: (_unreviewed(d, type="close_alert"),
+                             d.update(agent_id="trade-surveillance-agent")),
+    **{f"REC-CS-00{i}": (lambda d: d.update(agent_id="ecomms-surveillance-agent"))
+       for i in range(1, 6)},
+    **{f"REC-OE-00{i}": (lambda d: d.update(agent_id="equities-order-execution-agent"))
+       for i in range(1, 6)},
 }
 
 
@@ -162,3 +173,100 @@ def test_malformed_input_never_crashes_checks(engine, garbage):
     report = engine.check_trace(garbage)
     assert report.errors == []
     assert report.status == "fail" and not report.schema_valid
+
+
+# ── required controls ─────────────────────────────────────────────────────────
+
+
+def _controls(report) -> set[str]:
+    return {v.rule_id for v in report.violations if v.category == "required_control"}
+
+
+def test_agent_type_inferred_from_agent_id(engine):
+    ts = engine.check_trace(example("trade_surveillance_l1.json"))
+    cs = engine.check_trace(example("communication_surveillance_l1.json"))
+    assert (ts.agent_type, ts.agent_type_source) == ("trade_surveillance", "agent_id")
+    assert cs.agent_type == "comms_surveillance"
+    # Layering alert: spoofing/layering evaluated (cancel rate, OTR); other typologies not.
+    assert _controls(ts) == {"REC-TS-002", "REC-TS-003", "REC-TS-004"}
+    # Tipping alert: MNPI, barrier and related trading evaluated.
+    assert _controls(cs) == {"REC-CS-004", "REC-CS-005"}
+
+
+def test_no_agent_type_runs_no_required_controls(engine, aml):
+    report = engine.check_trace(aml)
+    assert report.agent_type is None and not _controls(report)
+
+
+def test_explicit_agent_type_overrides_inference(engine, aml):
+    report = engine.check_trace(aml, agent_type="order_execution")
+    assert report.agent_type_source == "argument"
+    assert _controls(report) == {f"REC-OE-00{i}" for i in range(1, 6)}
+
+
+def test_unknown_agent_type_rejected(engine, aml):
+    with pytest.raises(InputError, match="Unknown agent_type"):
+        engine.check_trace(aml, agent_type="nope")
+
+
+def test_not_applicable_verdict_satisfies_control(engine):
+    doc = example("trade_surveillance_l1.json")
+    doc["policy_evaluation"].append({"rule_id": "SURV-WASH", "rule_name": "Wash trade check",
+                                     "verdict": "not_applicable", "notes": "Single account."})
+    assert "REC-TS-002" not in _controls(engine.check_trace(doc))
+
+
+def test_control_mappings_satisfy_control(engine):
+    doc = example("trade_surveillance_l1.json")
+    report = engine.check_trace(doc, control_mappings={"REC-TS-003": ["RTS6-P3-PRICE-IMPACT"]})
+    assert _controls(report) == {"REC-TS-002", "REC-TS-004"}
+    with pytest.raises(InputError, match="unknown rule"):
+        engine.check_trace(doc, control_mappings={"REC-NOPE": ["x"]})
+
+
+def test_reporting_decision_not_required_when_escalated(engine, aml):
+    aml["agent_id"] = "trade-surveillance-agent"  # escalated, human confirmed
+    assert "REC-TS-005" not in _controls(engine.check_trace(aml))
+    _unreviewed(aml, type="close_alert")
+    for ev in aml["policy_evaluation"]:
+        ev["verdict"] = "pass"  # no red flags: nothing to report
+    assert "REC-TS-005" not in _controls(engine.check_trace(aml))
+
+
+# ── jurisdictions ─────────────────────────────────────────────────────────────
+
+
+def test_jurisdiction_filter_limits_rules_and_citations(engine, catalog):
+    doc = example("trade_surveillance_l1.json")
+    us = engine.check_trace(doc, jurisdictions=["us"])
+    us_frameworks = catalog.frameworks_in(["us"])
+    assert us.frameworks_evaluated == sorted(us_frameworks)
+    assert us.violations
+    for v in us.violations:
+        assert {c.framework for c in v.citations} <= us_frameworks, v.rule_id
+    # The EU-only AI Act gap analysis is out of scope, and a US filter does not force the
+    # FinCEN analysis onto a MiFID trace that never invoked it.
+    assert us.gap_regulations == []
+
+    eu = engine.check_trace(doc, jurisdictions=["EU"])
+    assert set(eu.gap_regulations) == {"eu_ai_act_art86", "mifid2_rts6"}
+    for v in eu.violations:
+        assert {c.framework for c in v.citations} <= catalog.frameworks_in(["eu"]), v.rule_id
+
+
+def test_jurisdiction_and_framework_are_a_union(engine, aml):
+    report = engine.check_trace(aml, frameworks=["gdpr"], jurisdictions=["us"])
+    assert "gdpr" in report.frameworks_evaluated and "doj_eccp" in report.frameworks_evaluated
+
+
+def test_unknown_jurisdiction_rejected(engine, aml):
+    with pytest.raises(InputError, match="Unknown jurisdiction"):
+        engine.check_trace(aml, jurisdictions=["mars"])
+
+
+def test_doj_filter_selects_ai_oversight_rules(engine, aml):
+    _unreviewed(aml)
+    report = engine.check_trace(aml, frameworks=["doj_eccp"])
+    assert "REC-HO-001" in rule_ids(report.violations)
+    hit = next(v for v in report.violations if v.rule_id == "REC-HO-001")
+    assert [c.framework for c in hit.citations] == ["doj_eccp"]
