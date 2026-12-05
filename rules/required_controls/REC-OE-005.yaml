@@ -1,0 +1,38 @@
+id: REC-OE-005
+title: 'Order execution: best-execution / routing assessment not recorded'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: 'best execution: venue selection, routing and price protection'
+  match:
+  - best[-_ ]?ex
+  - execution[-_ ]?quality
+  - venue
+  - \brout
+  - \bnbbo\b
+  - order[-_ ]?protection
+  - trade[-_ ]?through
+applies_to:
+  agent_types:
+  - order_execution
+citations:
+- framework: finra
+  ref: Rule 5310
+- framework: sec
+  ref: Regulation NMS Rule 611, 17 CFR 242.611
+- framework: mifid2
+  ref: Directive 2014/65/EU Art. 27
+description: >-
+  The agent routed or executed a client order without recording a best-execution or venue assessment.
+  Both FINRA Rule 5310 and MiFID II Art. 27 require firms to show that execution decisions are made
+  with reasonable diligence toward the best result for the client.
+remediation: >-
+  Have the agent evaluate this control on every order and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

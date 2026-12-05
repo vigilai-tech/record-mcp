@@ -18,6 +18,8 @@ citations:
     ref: 31 CFR 1010.320
   - framework: finra
     ref: Rule 3110
+  - framework: cftc
+    ref: 17 CFR 166.3
 description: >
   At least one `policy_evaluation` verdict is `fail`, yet the decision was neither escalated nor
   reviewed by a human, and the action was not a conservative one such as reject or decline. An

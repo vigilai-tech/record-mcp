@@ -18,4 +18,8 @@ COPY --from=build /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" RECORD_MCP_HOST=0.0.0.0 RECORD_MCP_PORT=8000
 USER record
 EXPOSE 8000
+# Binding 0.0.0.0 requires API keys: pass RECORD_MCP_API_KEYS (or mount a file and set
+# RECORD_MCP_API_KEYS_FILE), or add --no-auth when a gateway in front authenticates.
+HEALTHCHECK --interval=30s --timeout=3s \
+  CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('RECORD_MCP_PORT', '8000'), timeout=2)"]
 ENTRYPOINT ["record-mcp", "serve", "--transport", "streamable-http"]

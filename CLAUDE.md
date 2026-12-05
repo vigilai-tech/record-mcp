@@ -23,12 +23,13 @@ uv run python scripts/sync_schema.py --check    # vendored schema == pinned reco
 
 ## Layout
 
-- **`rules/<category>/<RULE-ID>.yaml`:** one rule per file, and the file name must equal the `id`. `rules/frameworks.yaml` registers citation frameworks, `authority_basis` prefixes, and which record-py gap analyses each trace triggers.
+- **`rules/<category>/<RULE-ID>.yaml`:** one rule per file, and the file name must equal the `id`. `rules/frameworks.yaml` registers citation frameworks (with `jurisdiction` and `authorities`), `authority_basis` prefixes, which record-py gap analyses each trace triggers, and the `agent_types` that select `rules/required_controls/` rules.
 - **`src/record_mcp/checks/`:** Python checks registered with `@trace_check` / `@chain_check`, plus `builtin.py`, which wraps record-py's `RecordValidator` and `GapAnalyzer`.
 - **`catalog.py`:** loads the YAML. It also generates the `GAP.<regulation>.<field>` rules by calling `GapAnalyzer(reg).analyze({})`.
 - **`engine.py`:** selects rules (framework filter, `applies_to`, active gap regulations) and groups chains by case_id, then investigation_thread_id. It sorts each chain by timestamp and builds the pydantic reports defined in `models.py`.
 - **`server.py`:** the MCPServer tools, resources, and prompt.
 - **`cli.py`:** the `serve`, `check`, and `rules` commands.
+- **`http.py`:** public Streamable HTTP hosting: API-key auth, per-client rate limiting, `/healthz`, wrapped around the SDK's app.
 
 ## Conventions
 
@@ -36,7 +37,7 @@ uv run python scripts/sync_schema.py --check    # vendored schema == pinned reco
 - Every catalog rule has a triggering case in `TRACE_CASES` or `CHAIN_CASES`, which `test_every_trace_rule_has_a_case` enforces.
 - Checks must tolerate schema-invalid input. Use the `checks/_util.py` accessors, and never index raw fields.
 - Checks are deterministic: no network, no wall clock, no LLM calls.
-- `path` (file) input is allowed only over stdio. `build_server(allow_file_input=False)` is used for HTTP.
+- `path` (file) input is allowed only over stdio. `build_server(allow_file_input=False)` is used for HTTP. Serving HTTP on a non-loopback host requires API keys unless `--no-auth`. Never log trace bodies.
 - Logging goes to stderr. stdout is the MCP channel under stdio.
 - `src/record_mcp/data/schema.json` is vendored from the record-spec commit pinned for record-py in `pyproject.toml`. Update the two together.
 - `tests/fixtures/examples/` are unmodified copies of record-spec's examples. Tests mutate deep copies.

@@ -1,0 +1,42 @@
+id: REC-TS-002
+title: 'Trade surveillance: wash trading / matched orders not evaluated'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: wash trades, self-trades and pre-arranged or matched orders
+  match:
+  - wash
+  - self[-_ ]?(trade|match|cross)
+  - matched[-_ ]?order
+  - pre[-_ ]?arrang
+  - improper[-_ ]?cross
+  - accommodation[-_ ]?trad
+  - beneficial[-_ ]?owner
+applies_to:
+  agent_types:
+  - trade_surveillance
+citations:
+- framework: eu_mar
+  ref: Art. 12(1)(a)
+- framework: eu_mar
+  ref: Delegated Regulation (EU) 2016/522, Annex II
+- framework: cftc
+  ref: CEA §4c(a), 7 U.S.C. 6c(a) (wash sales, accommodation trades)
+- framework: sec
+  ref: Exchange Act §9(a)(1), 15 U.S.C. 78i(a)(1)
+- framework: finra
+  ref: Rule 5210 (incl. Supplementary Material .02, self-trades)
+description: >-
+  The agent did not record whether the activity involved wash trades (no change in beneficial ownership),
+  self-trades, or pre-arranged / matched orders. These create misleading volume and price signals
+  and are prohibited outright under the CEA, the Exchange Act and MAR.
+remediation: >-
+  Have the agent evaluate this control on every alert and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

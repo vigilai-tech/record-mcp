@@ -1,0 +1,39 @@
+id: REC-OE-002
+title: 'Order execution: erroneous-order (price / size) check not recorded'
+scope: trace
+severity: high
+category: required_control
+check: required_control_evaluated
+params:
+  control: >-
+    erroneous-order controls: price collars, maximum order size / value, duplicate orders
+  match:
+  - price[-_ ]?(collar|band|limit|tolerance|reasonab|check)
+  - fat[-_ ]?finger
+  - erroneous
+  - max(imum)?[-_ ]?(order|notional|quantity|volume|value)
+  - order[-_ ]?(size|value)
+  - duplicat
+  - message[-_ ]?(limit|throttle)
+applies_to:
+  agent_types:
+  - order_execution
+citations:
+- framework: sec
+  ref: Rule 15c3-5(c)(1)(ii), 17 CFR 240.15c3-5
+- framework: mifid2
+  ref: Directive 2014/65/EU Art. 17(1)
+- framework: mifid2
+  ref: RTS 6 (Delegated Regulation (EU) 2017/589) Art. 15
+description: >-
+  No erroneous-order control was recorded, such as price collars, a maximum order size or value, or
+  duplicate-order detection. An agent that generates orders is exactly the kind of system these controls
+  guard against. RTS 6 Art. 15 lists the pre-trade controls that algorithmic trading firms must apply.
+remediation: >-
+  Have the agent evaluate this control on every order and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

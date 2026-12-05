@@ -1,0 +1,38 @@
+id: REC-OE-001
+title: 'Order execution: credit / capital threshold check not recorded'
+scope: trace
+severity: high
+category: required_control
+check: required_control_evaluated
+params:
+  control: pre-trade credit, capital and exposure limits
+  match:
+  - credit
+  - capital
+  - exposure
+  - buying[-_ ]?power
+  - margin
+  - (position|risk|trading)[-_ ]?limit
+applies_to:
+  agent_types:
+  - order_execution
+citations:
+- framework: sec
+  ref: Rule 15c3-5(c)(1)(i), 17 CFR 240.15c3-5
+- framework: cftc
+  ref: 17 CFR 1.73
+- framework: mifid2
+  ref: Directive 2014/65/EU Art. 17(1)
+description: >-
+  An order-generating or order-routing agent acted on an order without recording a pre-trade check
+  against credit, capital or exposure limits. The SEC Market Access Rule requires broker-dealers to
+  prevent orders that exceed pre-set credit or capital thresholds. MiFID II Art. 17(1) requires algorithmic
+  trading firms to apply appropriate trading thresholds and limits.
+remediation: >-
+  Have the agent evaluate this control on every order and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

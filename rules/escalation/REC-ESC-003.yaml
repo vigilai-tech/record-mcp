@@ -13,6 +13,8 @@ citations:
     ref: Art. 14(4)(e)
   - framework: mifid2
     ref: RTS 6 Art. 15
+  - framework: doj_eccp
+    ref: "Risk Assessment: management of emerging risks (AI)"
 description: >
   An autonomous agent scored the case at or above the severity threshold but did not escalate
   it. High-risk outcomes need a path for human intervention, even when the agent normally runs

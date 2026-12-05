@@ -58,6 +58,32 @@ def _parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--max-body-mb", type=int, default=16,
                        help="Maximum Streamable HTTP request body size in MiB.")
+    serve.add_argument(
+        "--api-keys-file", type=Path,
+        help="File of API keys, one per line (plain, or sha256:<hex> digests). Also "
+        "$RECORD_MCP_API_KEYS (comma-separated) and $RECORD_MCP_API_KEYS_FILE. Clients send "
+        "'Authorization: Bearer <key>'.",
+    )
+    serve.add_argument(
+        "--no-auth", action="store_true",
+        default=os.environ.get("RECORD_MCP_NO_AUTH", "").lower() in ("1", "true", "yes"),
+        help="Allow serving on a non-loopback address without API keys: an open public "
+        "server, or one behind a gateway that authenticates. Also $RECORD_MCP_NO_AUTH=1.",
+    )
+    serve.add_argument(
+        "--rate-limit", type=int, default=int(os.environ.get("RECORD_MCP_RATE_LIMIT", "120")),
+        help="Requests per minute per API key (or client IP); 0 disables. "
+        "Default $RECORD_MCP_RATE_LIMIT or 120.",
+    )
+    serve.add_argument(
+        "--max-traces", type=int, default=int(os.environ.get("RECORD_MCP_MAX_TRACES", "500")),
+        help="Most traces accepted per tool call over HTTP; 0 disables. Default 500.",
+    )
+    serve.add_argument(
+        "--forwarded-allow-ips", default=os.environ.get("RECORD_MCP_FORWARDED_ALLOW_IPS"),
+        help="Proxy IPs trusted for X-Forwarded-For (comma-separated, or '*'). "
+        "Default 127.0.0.1.",
+    )
     _add_rules_dir(serve)
 
     check = sub.add_parser("check", help="Check trace files and print a report.")
@@ -69,6 +95,15 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--input-format", default="record", choices=["record", "openinference"])
     check.add_argument("--framework", action="append", dest="frameworks",
                        help="Only rules citing this framework (repeatable).")
+    check.add_argument("--jurisdiction", action="append", dest="jurisdictions",
+                       help="Only rules citing frameworks of this jurisdiction: us, eu, uk, intl "
+                       "(repeatable).")
+    check.add_argument("--agent-type",
+                       help="trade_surveillance, comms_surveillance or order_execution "
+                       "(default: inferred from agent_id).")
+    check.add_argument("--control-map", type=Path,
+                       help="JSON file mapping required-control rule ids to your "
+                       "policy_evaluation rule_ids.")
     check.add_argument("--min-severity", default="info", choices=SEVERITIES)
     check.add_argument("--no-gaps", action="store_true", help="Skip GAP.* field-gap rules.")
     check.add_argument("--fail-on", default="high", choices=SEVERITIES,
@@ -79,6 +114,8 @@ def _parser() -> argparse.ArgumentParser:
     rules = sub.add_parser("rules", help="List the rule catalog.")
     rules.add_argument("--format", default="text", choices=["text", "json", "markdown"])
     rules.add_argument("--no-generated", action="store_true", help="Hide GAP.* rules.")
+    rules.add_argument("--jurisdiction", help="Only rules citing a framework of this "
+                       "jurisdiction (us, eu, uk, intl).")
     _add_rules_dir(rules)
     return p
 
@@ -106,25 +143,42 @@ def _serve(args: argparse.Namespace, catalog) -> None:
         build_server(allow_file_input=True, catalog=catalog).run("stdio")
         return
 
-    from mcp.server.transport_security import TransportSecuritySettings
+    from record_mcp.http import ConfigError, build_http_app, is_loopback, load_api_keys, run_http
 
     allowed = args.allowed_hosts or [
         h.strip() for h in os.environ.get("RECORD_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()
     ]
-    security = (
-        TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed)
-        if allowed else None
-    )
-    build_server(allow_file_input=False, catalog=catalog).run(
-        "streamable-http",
+    try:
+        keys = load_api_keys(args.api_keys_file)
+    except ConfigError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if not keys and not args.no_auth and not is_loopback(args.host):
+        print(f"Error: refusing to serve on {args.host} without API keys. Set "
+              "$RECORD_MCP_API_KEYS or --api-keys-file, or pass --no-auth if a gateway in "
+              "front authenticates requests.", file=sys.stderr)
+        sys.exit(2)
+    if not keys:
+        logging.getLogger("record_mcp").warning("serving without API-key authentication")
+
+    server = build_server(allow_file_input=False, catalog=catalog,
+                          max_traces=args.max_traces or None)
+    app = build_http_app(
+        server,
+        path=args.path,
+        max_body_bytes=args.max_body_mb * 1024 * 1024,
+        allowed_hosts=allowed,
+        api_key_digests=keys,
+        rate_limit_per_minute=args.rate_limit,
         host=args.host,
-        port=args.port,
-        streamable_http_path=args.path,
-        json_response=True,
-        stateless_http=True,
-        max_request_body_size=args.max_body_mb * 1024 * 1024,
-        transport_security=security,
+        info={"name": "record-mcp", "version": __version__,
+              "description": "Checks RECORD audit traces of financial AI agents for regulatory "
+              "violations (US: SEC, FINRA, CFTC, FinCEN, DOJ; EU: AI Act, MiFID II, MAR).",
+              "mcp_endpoint": args.path, "transport": "streamable-http",
+              "auth": "bearer API key" if keys else "none",
+              "docs": "https://github.com/vigilai-tech/record-mcp"},
     )
+    run_http(app, host=args.host, port=args.port, forwarded_allow_ips=args.forwarded_allow_ips)
 
 
 # ── check ─────────────────────────────────────────────────────────────────────
@@ -132,8 +186,14 @@ def _serve(args: argparse.Namespace, catalog) -> None:
 
 def _check(args: argparse.Namespace, catalog) -> int:
     engine = Engine(catalog)
-    opts = dict(frameworks=args.frameworks, min_severity=args.min_severity,
-                include_gaps=not args.no_gaps)
+    try:
+        mappings = json.loads(args.control_map.read_text()) if args.control_map else None
+    except (OSError, ValueError) as exc:
+        print(f"Error: --control-map: {exc}", file=sys.stderr)
+        return 2
+    opts = dict(frameworks=args.frameworks, jurisdictions=args.jurisdictions,
+                agent_type=args.agent_type, control_mappings=mappings,
+                min_severity=args.min_severity, include_gaps=not args.no_gaps)
     try:
         per_file = [
             (f, load_traces(path=f, input_format=args.input_format, allow_files=True))
@@ -186,7 +246,8 @@ def _print_report(name: str, report: TraceReport | ChainReport) -> None:
             _print_violations(f"Trace {t.index} ({t.record_id})", t.violations)
     else:
         print(f"Record: {report.record_id}   schema valid: {report.schema_valid}   "
-              f"gap analyses: {', '.join(report.gap_regulations) or '—'}")
+              f"gap analyses: {', '.join(report.gap_regulations) or '—'}   "
+              f"agent type: {report.agent_type or '—'}")
         _print_violations("Violations", report.violations)
     for err in report.errors:
         print(f"  ! {err}")
@@ -207,7 +268,12 @@ def _print_violations(heading: str, violations: list[Violation]) -> None:
 
 
 def _rules(args: argparse.Namespace, catalog) -> None:
-    rules = [r for r in catalog.rules.values() if not (args.no_generated and r.source != "catalog")]
+    in_jurisdiction = catalog.frameworks_in([args.jurisdiction]) if args.jurisdiction else None
+    rules = [
+        r for r in catalog.rules.values()
+        if not (args.no_generated and r.source != "catalog")
+        and (in_jurisdiction is None or any(c.framework in in_jurisdiction for c in r.citations))
+    ]
     if args.format == "json":
         print(json.dumps([r.model_dump(mode="json") for r in rules], indent=2))
     elif args.format == "markdown":

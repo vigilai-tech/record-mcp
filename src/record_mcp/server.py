@@ -31,8 +31,19 @@ record-mcp checks RECORD audit traces (https://github.com/vigilai-tech/record-sp
 regulatory and policy violations. Use `check_trace` for one decision and `check_trace_chain` for
 several traces from the same case or investigation thread; chain rules (duplicate IDs, closed
 escalations without review, SAR deadlines, ...) only run in `check_trace_chain`. Every violation
-cites the regulation that motivates it. Use `list_rules` / `get_rule` to explain a rule, and
-report violations exactly as returned; do not invent additional findings.
+cites the regulation that motivates it.
+
+To check against one jurisdiction's rules only (e.g. US: SEC, FINRA, CFTC, FinCEN, DOJ; or EU:
+AI Act, MiFID II, MAR), pass `jurisdictions` (see `list_frameworks`); citations in the report are
+then limited to that jurisdiction. Pass `agent_type` (trade_surveillance, comms_surveillance,
+order_execution) to run the required-control rules for that kind of agent, i.e. the controls the
+agent should have evaluated and recorded in `policy_evaluation`. Otherwise the type is inferred
+from `agent_id`. If the agent's own rule ids are not recognised, map them with
+`control_mappings`.
+
+Use `list_rules` / `get_rule` to explain a rule, and report violations exactly as returned; do not
+invent additional findings. Results are automated checks of the trace against the catalog, not
+legal advice or a determination of compliance.
 """
 
 READ_ONLY = ToolAnnotations(
@@ -64,6 +75,24 @@ FrameworksInput = Annotated[
           "run their field-gap analyses. Default: all rules; gap analyses chosen from each "
           "trace's authority_basis."),
 ]
+JurisdictionsInput = Annotated[
+    list[str] | None,
+    Field(description="Only evaluate rules citing frameworks of these jurisdictions: 'us', 'eu', "
+          "'uk', 'intl' (see list_frameworks). Combined with `frameworks` as a union. Citations "
+          "in the report are limited to the selected frameworks."),
+]
+AgentTypeInput = Annotated[
+    str | None,
+    Field(description="Kind of agent that produced the trace: 'trade_surveillance', "
+          "'comms_surveillance' or 'order_execution' (see list_frameworks). Selects the "
+          "required-control rules. Default: inferred from agent_id; none run if not inferred."),
+]
+ControlMappingsInput = Annotated[
+    dict[str, list[str]] | None,
+    Field(description="Map a required-control rule id to your own policy_evaluation rule_ids "
+          "that satisfy it, e.g. {\"REC-TS-002\": [\"SURV-WASH-01\"]}. Use when your rule ids "
+          "and names do not match the rule's patterns."),
+]
 MinSeverityInput = Annotated[
     Severity, Field(description="Drop violations below this severity.")
 ]
@@ -72,8 +101,14 @@ GapsInput = Annotated[
 ]
 
 
-def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> MCPServer:
-    """Build the server. *allow_file_input* must be False for network transports."""
+def build_server(
+    *, allow_file_input: bool, catalog: Catalog | None = None, max_traces: int | None = None
+) -> MCPServer:
+    """Build the server. *allow_file_input* must be False for network transports.
+
+    *max_traces* caps how many traces one call may submit (bounds CPU per request on a public
+    deployment); None means no cap.
+    """
     catalog = catalog or default_catalog()
     engine = Engine(catalog)
     mcp = MCPServer(
@@ -87,10 +122,14 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
 
     def traces_from(inline: Any, path: str | None, input_format: InputFormat) -> list[dict]:
         try:
-            return load_traces(inline, path, input_format=input_format,
+            docs = load_traces(inline, path, input_format=input_format,
                                allow_files=allow_file_input)
         except InputError as exc:
             raise ToolError(str(exc)) from exc
+        if max_traces is not None and len(docs) > max_traces:
+            raise ToolError(f"Input contains {len(docs)} traces; this server accepts at most "
+                            f"{max_traces} per call.")
+        return docs
 
     # ── tools ─────────────────────────────────────────────────────────────────
 
@@ -100,13 +139,18 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
         path: PathInput = None,
         input_format: FormatInput = "record",
         frameworks: FrameworksInput = None,
+        jurisdictions: JurisdictionsInput = None,
+        agent_type: AgentTypeInput = None,
+        control_mappings: ControlMappingsInput = None,
         min_severity: MinSeverityInput = "info",
         include_gaps: GapsInput = True,
     ) -> TraceReport:
         """Check one RECORD trace for violations.
 
         Runs schema conformance, behavioral rules (human oversight, escalation, temporal,
-        provenance, integrity) and per-regulation field-gap analysis. Returns status
+        provenance, integrity), required-control rules for the agent type (controls the agent
+        should have evaluated, e.g. spoofing or wash trading for trade surveillance) and
+        per-regulation field-gap analysis. Returns status
         (pass / warn / fail), counts by severity, and every violation with its JSON-pointer path,
         evidence, regulatory citations, and remediation. Use check_trace_chain for several traces.
         """
@@ -114,8 +158,9 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
         if len(docs) != 1:
             raise ToolError(f"Input contains {len(docs)} traces; use check_trace_chain.")
         try:
-            return engine.check_trace(docs[0], frameworks=frameworks, min_severity=min_severity,
-                                      include_gaps=include_gaps)
+            return engine.check_trace(docs[0], frameworks=frameworks, jurisdictions=jurisdictions,
+                                      agent_type=agent_type, control_mappings=control_mappings,
+                                      min_severity=min_severity, include_gaps=include_gaps)
         except InputError as exc:
             raise ToolError(str(exc)) from exc
 
@@ -131,6 +176,9 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
         ] = "auto",
         input_format: FormatInput = "record",
         frameworks: FrameworksInput = None,
+        jurisdictions: JurisdictionsInput = None,
+        agent_type: AgentTypeInput = None,
+        control_mappings: ControlMappingsInput = None,
         min_severity: MinSeverityInput = "info",
         include_gaps: GapsInput = True,
     ) -> ChainReport:
@@ -144,6 +192,8 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
         docs = traces_from(traces, path, input_format)
         try:
             return engine.check_chain(docs, group_by=group_by, frameworks=frameworks,
+                                      jurisdictions=jurisdictions, agent_type=agent_type,
+                                      control_mappings=control_mappings,
                                       min_severity=min_severity, include_gaps=include_gaps)
         except InputError as exc:
             raise ToolError(str(exc)) from exc
@@ -152,15 +202,24 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
     def list_rules(
         framework: Annotated[str | None, Field(description="Only rules citing this framework.")]
         = None,
+        jurisdiction: Annotated[
+            str | None, Field(description="Only rules citing a framework of this jurisdiction "
+                              "('us', 'eu', 'uk', 'intl').")
+        ] = None,
+        agent_type: Annotated[
+            str | None, Field(description="Only required-control rules for this agent type.")
+        ] = None,
         scope: Annotated[Scope | None, Field(description="'trace' or 'chain'.")] = None,
         category: Annotated[str | None, Field(description="e.g. human_oversight, escalation, "
-                                              "temporal, provenance, integrity, field_gap.")]
+                                              "temporal, provenance, integrity, "
+                                              "required_control, field_gap.")]
         = None,
         include_generated: Annotated[
             bool, Field(description="Include GAP.* rules generated from record-py.")
         ] = True,
     ) -> RuleList:
         """List violation rules in the catalog, optionally filtered."""
+        in_jurisdiction = catalog.frameworks_in([jurisdiction]) if jurisdiction else None
         rules = [
             RuleSummary(
                 id=r.id, title=r.title, scope=r.scope, severity=r.severity, category=r.category,
@@ -168,6 +227,9 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
             )
             for r in catalog.rules.values()
             if (framework is None or any(c.framework == framework for c in r.citations))
+            and (in_jurisdiction is None
+                 or any(c.framework in in_jurisdiction for c in r.citations))
+            and (agent_type is None or agent_type in r.applies_to.agent_types)
             and (scope is None or r.scope == scope)
             and (category is None or r.category == category)
             and (include_generated or r.source == "catalog")
@@ -183,11 +245,20 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
             raise ToolError(str(exc)) from exc
 
     @mcp.tool(annotations=READ_ONLY)
-    def list_frameworks() -> FrameworkList:
-        """Regulatory frameworks known to the catalog, their authority_basis prefixes, and which
-        record-py gap analyses each one triggers."""
+    def list_frameworks(
+        jurisdiction: Annotated[
+            str | None, Field(description="Only frameworks of this jurisdiction ('us', 'eu', "
+                              "'uk', 'intl').")
+        ] = None,
+    ) -> FrameworkList:
+        """Regulatory frameworks known to the catalog (jurisdiction, authorities such as SEC,
+        CFTC, DOJ or ESMA, authority_basis prefixes), the record-py gap analyses each triggers,
+        and the agent types that select required-control rules."""
         return FrameworkList(
-            frameworks=list(catalog.frameworks.values()), gap_analyses=catalog.gap_analyses
+            frameworks=[f for f in catalog.frameworks.values()
+                        if jurisdiction is None or f.jurisdiction == jurisdiction.lower()],
+            gap_analyses=catalog.gap_analyses,
+            agent_types=list(catalog.agent_types.values()),
         )
 
     # ── resources ─────────────────────────────────────────────────────────────
@@ -217,20 +288,25 @@ def build_server(*, allow_file_input: bool, catalog: Catalog | None = None) -> M
     def audit_trace(
         source: str = "",
         chain: Literal["yes", "no"] = "no",
+        jurisdiction: str = "",
     ) -> str:
         """Audit RECORD trace(s) and write an examiner-ready violation summary."""
         tool = "check_trace_chain" if chain == "yes" else "check_trace"
         where = f" for {source}" if source else ""
+        scope = f" with jurisdictions=[\"{jurisdiction}\"]" if jurisdiction else ""
         return (
-            f"Run the record-mcp `{tool}` tool{where}. Then write an examiner-ready summary:\n"
+            f"Run the record-mcp `{tool}` tool{where}{scope}. Then write an examiner-ready "
+            "summary:\n"
             "1. Overall status and counts by severity.\n"
             "2. Violations grouped by severity (critical → info). For each, give the rule id, "
             "what is wrong (with the JSON path and evidence), and the cited regulations.\n"
-            "3. Separate schema problems, behavioral violations, chain violations, and "
+            "3. Separate schema problems, behavioral violations, chain violations, required "
+            "controls the agent did not evaluate (category required_control), and "
             "missing-field gaps (GAP.*).\n"
             "4. A prioritised remediation list using each rule's remediation text.\n"
             "Report only violations the tool returned. If the tool reports errors, list them "
-            "separately as tooling issues, not violations."
+            "separately as tooling issues, not violations. State that the findings are "
+            "automated checks against the record-mcp catalog, not legal advice."
         )
 
     return mcp

@@ -1,0 +1,37 @@
+id: REC-OE-003
+title: 'Order execution: restricted-list / regulatory pre-order check not recorded'
+scope: trace
+severity: high
+category: required_control
+check: required_control_evaluated
+params:
+  control: restricted list, trading halts and other regulatory pre-order requirements
+  match:
+  - restricted
+  - watch[-_ ]?list
+  - gr[ae]y[-_ ]?list
+  - prohibited[-_ ]?(securit|instrument|list)
+  - halt
+  - regulatory[-_ ]?(check|requirement)
+applies_to:
+  agent_types:
+  - order_execution
+citations:
+- framework: sec
+  ref: Rule 15c3-5(c)(2)(i) and (ii), 17 CFR 240.15c3-5
+- framework: sec
+  ref: Exchange Act §15(g), 15 U.S.C. 78o(g)
+- framework: mifid2
+  ref: Directive 2014/65/EU Art. 16(2)
+description: >-
+  No check was recorded against the restricted list, trading halts, or other requirements that must
+  be satisfied before an order is entered. The Market Access Rule requires broker-dealers to block
+  orders in securities that the firm or customer is restricted from trading.
+remediation: >-
+  Have the agent evaluate this control on every order and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

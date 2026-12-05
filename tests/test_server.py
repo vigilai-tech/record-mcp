@@ -87,7 +87,38 @@ async def test_rule_tools_and_resources(server):
     assert chain_rules["count"] == 6
     assert rule["applies_to"]["operating_domains"] == ["supervised"]
     assert missing.is_error
-    assert {f["id"] for f in frameworks["frameworks"]} >= {"eu_ai_act", "bsa_fincen"}
+    assert {f["id"] for f in frameworks["frameworks"]} >= {"eu_ai_act", "bsa_fincen", "doj_eccp"}
+    assert {a["id"] for a in frameworks["agent_types"]} == {
+        "trade_surveillance", "comms_surveillance", "order_execution"}
     assert '"title": "RECORD"' in schema.contents[0].text
     assert "1020.320(b)(3)" in rule_yaml.contents[0].text
     assert "check_trace_chain" in prompt.messages[0].content.text
+
+
+async def test_check_trace_by_jurisdiction_and_agent_type(server):
+    async with Client(server) as client:
+        result = await client.call_tool("check_trace", {
+            "trace": example("aml_triage.json"), "jurisdictions": ["us"],
+            "agent_type": "order_execution",
+            "control_mappings": {"REC-OE-005": ["AML-P4-JURISDICTION-RISK"]}})
+        us_frameworks = (await client.call_tool(
+            "list_frameworks", {"jurisdiction": "us"})).structured_content
+        eu_comms_controls = (await client.call_tool(
+            "list_rules", {"jurisdiction": "eu", "agent_type": "comms_surveillance"}
+        )).structured_content
+    report = result.structured_content
+    assert report["agent_type"] == "order_execution"
+    ids = {v["rule_id"] for v in report["violations"]}
+    assert ids == {"REC-OE-001", "REC-OE-002", "REC-OE-003", "REC-OE-004"}
+    assert all(c["framework"] in report["frameworks_evaluated"]
+               for v in report["violations"] for c in v["citations"])
+    assert {f["jurisdiction"] for f in us_frameworks["frameworks"]} == {"us"}
+    assert eu_comms_controls["count"] == 5
+
+
+async def test_max_traces_enforced(catalog):
+    server = build_server(allow_file_input=False, catalog=catalog, max_traces=1)
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "check_trace_chain", {"traces": [example("aml_triage.json")] * 2})
+    assert result.is_error and "at most 1" in result.content[0].text

@@ -5,6 +5,8 @@ record-mcp is a public catalog of violations for RECORD traces. The most valuabl
 ## Ground rules
 
 - **Every rule needs at least one citation** to a framework in [`rules/frameworks.yaml`](rules/frameworks.yaml), naming the article or section, e.g. `eu_ai_act` / `Art. 14(4)`. Where possible, reuse the citations in record-spec's [REGULATORY_MAPPING.md](https://github.com/vigilai-tech/record-spec/blob/main/REGULATORY_MAPPING.md). Rules that come only from the RECORD spec itself cite `record_spec`.
+- **New frameworks need a jurisdiction.** Each entry in `rules/frameworks.yaml` has `jurisdiction` (`us`, `eu`, `uk` or `intl`) and `authorities`, which is what the `jurisdictions` filter uses.
+- **Required controls need no new code.** To require an agent type to evaluate a control, add a rule with `check: required_control_evaluated`, `params.match` (regexes over policy_evaluation `rule_id` / `rule_name`) and `applies_to.agent_types`. Cite both US and EU frameworks where the control exists in both.
 - **Every rule needs a test that triggers it.** CI fails if a catalog rule has no case in `TRACE_CASES` (`tests/test_trace_rules.py`) or `CHAIN_CASES` (`tests/test_chain_rules.py`).
 - **Rules must be deterministic.** No network calls, no wall-clock time (chain rules measure time between traces), and no LLM judgment.
 - **Avoid false positives.** The reference examples in `tests/fixtures/examples/` must not trigger a new rule unless they really violate it. If they do, say so in the PR.

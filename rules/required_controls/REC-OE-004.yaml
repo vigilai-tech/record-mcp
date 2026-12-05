@@ -1,0 +1,39 @@
+id: REC-OE-004
+title: 'Order execution: short-sale locate / marking not recorded'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: >-
+    short-sale controls: locate / borrow, order marking and uncovered short-sale restrictions
+  match:
+  - short
+  - locate
+  - borrow
+  - reg[-_ ]?sho
+  - \bssr\b
+  - uncovered
+  - long[-_ ]?sale
+applies_to:
+  agent_types:
+  - order_execution
+citations:
+- framework: sec
+  ref: Regulation SHO Rule 203(b)(1), 17 CFR 242.203(b)(1)
+- framework: sec
+  ref: Regulation SHO Rule 200(g), 17 CFR 242.200(g)
+- framework: eu_ssr
+  ref: Art. 12
+description: >-
+  The agent did not record whether the order was a short sale and, if so, whether a locate or borrow
+  was in place and the order was marked correctly. Record the check as `not_applicable` for buy orders
+  and long sales.
+remediation: >-
+  Have the agent evaluate this control on every order and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0

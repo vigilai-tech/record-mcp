@@ -1,0 +1,41 @@
+id: REC-CS-002
+title: 'Comms surveillance: information barrier / insider list not checked'
+scope: trace
+severity: medium
+category: required_control
+check: required_control_evaluated
+params:
+  control: information-barrier, wall-crossing and insider-list status of the participants
+  match:
+  - barrier
+  - \bwall
+  - wall[-_ ]?cross
+  - insider[-_ ]?list
+  - deal[-_ ]?team
+  - private[-_ ]?side
+  - need[-_ ]?to[-_ ]?know
+  - market[-_ ]?sounding
+applies_to:
+  agent_types:
+  - comms_surveillance
+citations:
+- framework: eu_mar
+  ref: Art. 18
+- framework: eu_mar
+  ref: Art. 9(1)
+- framework: eu_mar
+  ref: Art. 11
+- framework: sec
+  ref: Exchange Act §15(g), 15 U.S.C. 78o(g)
+description: >-
+  The agent did not record whether the participants were wall-crossed, on an insider list, or on the
+  private side of an information barrier. Without that check it cannot tell whether the speaker could
+  have possessed inside information, which is the first element of an unlawful-disclosure finding.
+remediation: >-
+  Have the agent evaluate this control on every flagged communication and record the result as a `policy_evaluation`
+  entry (rule_id, rule_name, verdict, notes). Use verdict `not_applicable` with a note when the control
+  does not apply. If your rule ids do not match this rule's patterns, map them with the `control_mappings`
+  argument.
+fields:
+- policy_evaluation
+since: 0.2.0
